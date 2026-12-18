@@ -76,6 +76,12 @@
         "desktop"
       ]
     },
+    "desktopBindHost": {
+      "scope": "instance",
+      "surfaces": [
+        "desktop"
+      ]
+    },
     "desktopKeepAwakeEnabled": {
       "scope": "instance",
       "surfaces": [

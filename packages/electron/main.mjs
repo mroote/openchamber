@@ -2,7 +2,6 @@ import { canReuseManagedOpenCodePreflight } from './opencode-readiness.mjs';
 import { app, BaseWindow, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, MessageChannelMain, nativeImage, nativeTheme, net as electronNet, Notification, powerMonitor, powerSaveBlocker, protocol, screen, session, shell, systemPreferences, webContents } from 'electron';
 import contextMenu from 'electron-context-menu';
 import log from 'electron-log/main.js';
-import dgram from 'node:dgram';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import net from 'node:net';
@@ -45,6 +44,7 @@ import { createBackgroundWindowClose, FLUSH_WINDOW_STATE, isLastVisibleMacWindow
 import { createBackgroundWindowNotifications } from './background-window-notifications.mjs';
 import { ensureToastActivatorShortcut, resolveStartMenuShortcutPath } from './windows-toast-shortcut.mjs';
 import { serverServiceLabel } from './server-service/locales.mjs';
+import { networkAddressCommands } from './network-addresses.mjs';
 import { DEFAULT_DESKTOP_PORT, LOOPBACK_BIND_HOST, applyLocalServerEnv, isPortFree, lanBlockedWarning, pickUnusedPort, resolveLocalServerConfig } from './local-server-config.mjs';
 import { describeStartupEnvironmentOverrides, resolveStartupUrlProbePlan } from './startup-url-selection.mjs';
 import { clearAppCache } from './app-cache.mjs';
@@ -759,40 +759,6 @@ const waitForHealth = async (url, timeoutMs = 20_000, initialPollMs = 250, maxPo
     pollMs = Math.min(pollMs * 2, maxPollMs);
   }
   return false;
-};
-
-const detectLanIPv4Address = async () => {
-  const ip = await new Promise((resolve) => {
-    const socket = dgram.createSocket('udp4');
-    const finish = (value) => {
-      try { socket.close(); } catch {}
-      resolve(value);
-    };
-    socket.once('error', () => finish(null));
-    try {
-      socket.connect(80, '8.8.8.8', (error) => {
-        if (error) return finish(null);
-        try {
-          const addr = socket.address();
-          finish(addr && typeof addr.address === 'string' ? addr.address : null);
-        } catch {
-          finish(null);
-        }
-      });
-    } catch {
-      finish(null);
-    }
-  });
-  if (ip && ip !== '0.0.0.0' && !ip.startsWith('127.')) return ip;
-
-  for (const entries of Object.values(os.networkInterfaces() || {})) {
-    for (const entry of entries || []) {
-      if (entry.family === 'IPv4' && !entry.internal && entry.address) {
-        return entry.address;
-      }
-    }
-  }
-  return null;
 };
 
 const buildLocalUrl = (port) => `http://127.0.0.1:${port}`;
@@ -3403,6 +3369,7 @@ const fileDownloadSink = createFileDownloadSink({
 const handleInvoke = async (browserWindow, command, args = {}, senderWebContents = null) => {
   if (command.startsWith('desktop_server_')) return serverServiceCommands(command, args);
   if (contextWindows.handles(command)) return contextWindows.invoke(browserWindow, command, args);
+  if (networkAddressCommands.handles(command)) return networkAddressCommands.invoke(command);
   if (browserPanelChallenges.handles(command)) return browserPanelChallenges.invoke(browserWindow, command, args);
   if (fileDownloadSink.handles(command)) return fileDownloadSink.invoke(browserWindow, command, args, senderWebContents);
   if (remoteHosts.intercepts(browserWindow, command, args)) return remoteHosts.answer(command, args);
@@ -4314,9 +4281,6 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
       });
       return null;
     }
-
-    case 'desktop_get_lan_address':
-      return await detectLanIPv4Address();
 
     case 'desktop_new_window': {
       const config = remoteHosts.effectiveHostsConfig(readDesktopHostsConfig());

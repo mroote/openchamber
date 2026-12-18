@@ -1,5 +1,5 @@
 import os from 'node:os';
-import { isNetworkExposedBindHost, readAdvertisedLanUrl } from '../security/bind-host.js';
+import { isNetworkExposedBindHost, isSpecificNetworkBindHost, readAdvertisedLanUrl } from '../security/bind-host.js';
 import { isString } from '../shared/object-guards.js';
 import type { Request } from '../shared/http-contracts.js';
 
@@ -24,7 +24,7 @@ export const createPairingTransports = (
       return { local, lan: advertisedLanUrl, relayAvailable: !relayBlockedByEnterprise() };
     }
     let lanHost: string | null = null;
-    if (isNetworkExposedBindHost(effectiveBindHost)) {
+    if (isNetworkExposedBindHost(effectiveBindHost) && !isSpecificNetworkBindHost(effectiveBindHost)) {
       lanHost = requestReachedLanAddress(req);
       try {
         if (!lanHost) {
@@ -54,7 +54,7 @@ export const createPairingTransports = (
       const url = `http://${host.includes(':') ? `[${host}]` : host}:${activePort}`;
       if (!urls.includes(url)) urls.push(url);
     };
-    if (isNetworkExposedBindHost(effectiveBindHost)) {
+    if (isNetworkExposedBindHost(effectiveBindHost) && !isSpecificNetworkBindHost(effectiveBindHost)) {
       push(requestReachedLanAddress(req));
       try {
         for (const list of Object.values(os.networkInterfaces())) {

@@ -2,29 +2,45 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
   getDesktopLanAddress,
   isDesktopLocalOriginActive,
   isDesktopShell,
   restartDesktopApp,
 } from '@/lib/desktop';
+import { listDesktopBindAddresses, type DesktopBindAddress } from '@/lib/desktopBindAddresses';
 import { useI18n } from '@/lib/i18n';
 import { loadDesktopSettings } from '@/lib/persistence';
 import { getRuntimeApiBaseUrl } from '@/lib/runtime-switch';
 import {
+  SETTINGS_SELECT_ROW_TRIGGER_CLASS,
+  SettingsFieldRow,
   SettingsSection,
-  SettingsCheckboxRow,
   SettingsStackedField,
 } from '@/components/sections/shared/SettingsSection';
 import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
 
+import {
+  ALL_INTERFACES_ADDRESS,
+  LOOPBACK_ADDRESS,
+  formatAddressForUrl,
+  isLoopbackAddress,
+  isWildcardAddress,
+  parseBindAddress,
+  savedBindAddress,
+} from './desktopBindAddress';
 import { saveDesktopRestartDrafts, useDesktopRestartDrafts } from './desktopRestartDrafts';
+
+const CUSTOM_CHOICE = 'custom';
 
 export const DesktopNetworkSettings: React.FC = () => {
   const { t } = useI18n();
   const isLocalDesktop = isDesktopShell() && isDesktopLocalOriginActive();
-  const [savedValue, setSavedValue] = React.useState(false);
-  const [draftValue, setDraftValue] = React.useState(false);
+  const [savedHost, setSavedHost] = React.useState(LOOPBACK_ADDRESS);
+  const [choice, setChoice] = React.useState(LOOPBACK_ADDRESS);
+  const [customText, setCustomText] = React.useState('');
+  const [localAddresses, setLocalAddresses] = React.useState<DesktopBindAddress[]>([]);
   const [hasSavedPassword, setHasSavedPassword] = React.useState(false);
   const [draftPassword, setDraftPassword] = React.useState('');
   const [removePassword, setRemovePassword] = React.useState(false);
@@ -33,7 +49,7 @@ export const DesktopNetworkSettings: React.FC = () => {
   const [isLoading, setIsLoading] = React.useState(true);
   const [isSaving, setIsSaving] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const [lanAddress, setLanAddress] = React.useState<string | null>(null);
+  const [detectedLanAddress, setDetectedLanAddress] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     if (!isLocalDesktop) {
@@ -44,7 +60,7 @@ export const DesktopNetworkSettings: React.FC = () => {
     let cancelled = false;
     void (async () => {
       try {
-        const data = await loadDesktopSettings();
+        const [data, addresses] = await Promise.all([loadDesktopSettings(), listDesktopBindAddresses()]);
         if (!data) {
           throw new Error(t('settings.openchamber.desktopNetwork.error.loadFailed'));
         }
@@ -52,9 +68,10 @@ export const DesktopNetworkSettings: React.FC = () => {
           return;
         }
 
-        const enabled = data.desktopLanAccessEnabled === true;
-        setSavedValue(enabled);
-        setDraftValue(enabled);
+        const host = savedBindAddress(data.desktopBindHost, data.desktopLanAccessEnabled);
+        setSavedHost(host);
+        setChoice(host);
+        setLocalAddresses(addresses);
         setHasSavedPassword(data.hasDesktopUiPassword === true);
         setDraftPassword('');
         setRemovePassword(false);
@@ -77,9 +94,33 @@ export const DesktopNetworkSettings: React.FC = () => {
     };
   }, [isLocalDesktop, t]);
 
+  const options = React.useMemo(() => {
+    const entries = [
+      { value: LOOPBACK_ADDRESS, label: t('settings.openchamber.desktopNetwork.field.listenAddressThisComputer') },
+      { value: ALL_INTERFACES_ADDRESS, label: t('settings.openchamber.desktopNetwork.field.listenAddressAllNetworks') },
+    ];
+    for (const entry of localAddresses) {
+      if (!entries.some((candidate) => candidate.value === entry.address)) {
+        entries.push({ value: entry.address, label: `${entry.address} (${entry.interfaceName})` });
+      }
+    }
+    if (!entries.some((candidate) => candidate.value === savedHost)) {
+      entries.push({ value: savedHost, label: savedHost });
+    }
+    return entries;
+  }, [localAddresses, savedHost, t]);
+
+  const draftHost = choice === CUSTOM_CHOICE ? parseBindAddress(customText) : choice;
+  const customInvalid = choice === CUSTOM_CHOICE && draftHost === null;
+  const networkDraft = draftHost !== null && !isLoopbackAddress(draftHost);
+  const hostChanged = draftHost !== null && draftHost !== savedHost;
+  const nextPassword = draftPassword.trim();
+  const passwordDirty = nextPassword.length > 0 || removePassword;
+  const isDirty = hostChanged || passwordDirty;
+
   React.useEffect(() => {
-    if (!isLocalDesktop || !draftValue) {
-      setLanAddress(null);
+    if (!isLocalDesktop || !draftHost || !isWildcardAddress(draftHost)) {
+      setDetectedLanAddress(null);
       return;
     }
 
@@ -88,18 +129,15 @@ export const DesktopNetworkSettings: React.FC = () => {
     void (async () => {
       const address = await getDesktopLanAddress();
       if (!cancelled) {
-        setLanAddress(address);
+        setDetectedLanAddress(address);
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [draftValue, isLocalDesktop]);
+  }, [draftHost, isLocalDesktop]);
 
-  const nextPassword = draftPassword.trim();
-  const passwordDirty = nextPassword.length > 0 || removePassword;
-  const isDirty = draftValue !== savedValue || passwordDirty;
   const currentPort = React.useMemo(() => {
     if (typeof window === 'undefined') {
       return null;
@@ -115,22 +153,27 @@ export const DesktopNetworkSettings: React.FC = () => {
     }
     return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
   }, []);
-  const lanUrl = draftValue && lanAccessActive && lanAddress && currentPort ? `http://${lanAddress}:${currentPort}` : null;
+  const reachableHost = draftHost && isWildcardAddress(draftHost) ? detectedLanAddress : draftHost;
+  const lanUrl = networkDraft && (lanAccessActive || hostChanged) && reachableHost && currentPort
+    ? `http://${formatAddressForUrl(reachableHost)}:${currentPort}`
+    : null;
   const passwordWillBeSet = nextPassword.length > 0 || (hasSavedPassword && !removePassword);
-  const lanRequiresPassword = draftValue && !passwordWillBeSet;
-  const lanBlockedByMissingPassword = savedValue && !lanAccessActive && lanAccessBlockedReason === 'missing-password';
+  const lanRequiresPassword = networkDraft && !passwordWillBeSet;
+  const lanBlockedByMissingPassword = !isLoopbackAddress(savedHost) && !lanAccessActive && lanAccessBlockedReason === 'missing-password';
+  const lanAddressUnavailable = !isLoopbackAddress(savedHost) && !lanAccessActive && lanAccessBlockedReason === 'address-unavailable' && draftHost === savedHost;
   const lanBlockedByEnterprise = useEnterprisePolicyStore((state) => state.networkAccessBlocked)
     || lanAccessBlockedReason === 'enterprise-mode';
   const setRestartDraft = useDesktopRestartDrafts((state) => state.setDraft);
   const hasPendingRestart = useDesktopRestartDrafts((state) => Boolean(state.patches.app || state.patches.network));
-  const saveDisabled = isLoading || isSaving || !hasPendingRestart || lanRequiresPassword;
+  const saveDisabled = isLoading || isSaving || !hasPendingRestart || lanRequiresPassword || customInvalid;
 
   React.useEffect(() => {
-    setRestartDraft('network', isDirty && !lanRequiresPassword ? {
-      ...(draftValue !== savedValue ? { desktopLanAccessEnabled: draftValue } : {}),
+    const blocked = lanRequiresPassword || customInvalid;
+    setRestartDraft('network', isDirty && !blocked ? {
+      ...(hostChanged && draftHost ? { desktopBindHost: draftHost } : {}),
       ...(nextPassword ? { desktopUiPassword: nextPassword } : removePassword ? { desktopUiPassword: '' } : {}),
-    } : null, lanRequiresPassword);
-  }, [draftValue, isDirty, lanRequiresPassword, nextPassword, removePassword, savedValue, setRestartDraft]);
+    } : null, blocked);
+  }, [customInvalid, draftHost, hostChanged, isDirty, lanRequiresPassword, nextPassword, removePassword, setRestartDraft]);
   React.useEffect(() => () => setRestartDraft('network', null, false), [setRestartDraft]);
 
   const handlePasswordChange = React.useCallback((value: string) => {
@@ -143,7 +186,7 @@ export const DesktopNetworkSettings: React.FC = () => {
   const handleRemovePassword = React.useCallback(() => {
     setDraftPassword('');
     setRemovePassword(true);
-    setDraftValue(false);
+    setChoice(LOOPBACK_ADDRESS);
   }, []);
 
   const handleSaveAndRestart = React.useCallback(async () => {
@@ -155,7 +198,9 @@ export const DesktopNetworkSettings: React.FC = () => {
         throw new Error(t('settings.openchamber.desktopNetwork.error.saveFailed'));
       }
 
-      setSavedValue(draftValue);
+      if (draftHost) {
+        setSavedHost(draftHost);
+      }
       if (nextPassword) {
         setHasSavedPassword(true);
       } else if (removePassword) {
@@ -172,11 +217,15 @@ export const DesktopNetworkSettings: React.FC = () => {
       setError(cause instanceof Error ? cause.message : t('settings.openchamber.desktopNetwork.error.saveFailed'));
       setIsSaving(false);
     }
-  }, [draftValue, nextPassword, removePassword, t]);
+  }, [draftHost, nextPassword, removePassword, t]);
 
   if (!isLocalDesktop) {
     return null;
   }
+
+  const selectedLabel = choice === CUSTOM_CHOICE
+    ? t('settings.openchamber.desktopNetwork.field.listenAddressCustom')
+    : options.find((option) => option.value === choice)?.label ?? choice;
 
   return (
     <SettingsSection title={t('settings.layout.general.network.title')} contentClassName="space-y-4">
@@ -199,7 +248,7 @@ export const DesktopNetworkSettings: React.FC = () => {
             ? 'settings.openchamber.desktopPassword.field.passwordSetPlaceholder'
             : 'settings.openchamber.desktopPassword.field.passwordPlaceholder')}
           disabled={isLoading || isSaving}
-          required={draftValue && !passwordWillBeSet}
+          required={networkDraft && !passwordWillBeSet}
           aria-invalid={lanRequiresPassword}
         />
         {hasSavedPassword && !removePassword ? (
@@ -216,33 +265,80 @@ export const DesktopNetworkSettings: React.FC = () => {
         ) : null}
       </SettingsStackedField>
 
-      <SettingsCheckboxRow
+      <SettingsFieldRow
         settingsItem="sessions.desktop-lan-access"
-        checked={draftValue && !lanBlockedByEnterprise}
-        onChange={setDraftValue}
-        disabled={isLoading || isSaving || lanBlockedByEnterprise}
-        label={t('settings.openchamber.desktopNetwork.field.allowLanAccess')}
-        info={t('settings.openchamber.desktopNetwork.field.allowLanAccessDescription')}
+        label={t('settings.openchamber.desktopNetwork.field.listenAddress')}
+        info={t('settings.openchamber.desktopNetwork.field.listenAddressDescription')}
         description={lanBlockedByEnterprise ? (
           <span className="block">{t('settings.openchamber.desktopNetwork.field.enterpriseBlocked')}</span>
         ) : (
           <>
-            <span className="block text-[var(--status-warning)]/85">
-              {t('settings.openchamber.desktopNetwork.field.warning')}
-            </span>
+            {networkDraft ? (
+              <span className="block text-[var(--status-warning)]/85">
+                {t('settings.openchamber.desktopNetwork.field.warning')}
+              </span>
+            ) : null}
             {lanRequiresPassword || lanBlockedByMissingPassword ? (
               <span className="block text-[var(--status-warning)]/85">
                 {t('settings.openchamber.desktopNetwork.field.passwordRequiredWarning')}
               </span>
             ) : null}
+            {lanAddressUnavailable ? (
+              <span className="block text-[var(--status-warning)]/85">
+                {t('settings.openchamber.desktopNetwork.field.addressUnavailable', { address: savedHost })}
+              </span>
+            ) : null}
           </>
         )}
-        ariaLabel={t('settings.openchamber.desktopNetwork.field.allowLanAccessAria')}
-      />
+      >
+        <Select
+          value={lanBlockedByEnterprise ? LOOPBACK_ADDRESS : choice}
+          onValueChange={setChoice}
+          disabled={isLoading || isSaving || lanBlockedByEnterprise}
+        >
+          <SelectTrigger
+            aria-label={t('settings.openchamber.desktopNetwork.field.listenAddressAria')}
+            className={SETTINGS_SELECT_ROW_TRIGGER_CLASS}
+          >
+            <SelectValue>{lanBlockedByEnterprise ? options[0]?.label : selectedLabel}</SelectValue>
+          </SelectTrigger>
+          <SelectContent align="end">
+            {options.map((option) => (
+              <SelectItem key={option.value} value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
+            <SelectItem value={CUSTOM_CHOICE}>
+              {t('settings.openchamber.desktopNetwork.field.listenAddressCustom')}
+            </SelectItem>
+          </SelectContent>
+        </Select>
+      </SettingsFieldRow>
+
+      {choice === CUSTOM_CHOICE && !lanBlockedByEnterprise ? (
+        <SettingsStackedField label={t('settings.openchamber.desktopNetwork.field.listenAddressCustom')}>
+          <Input
+            className="h-8 min-w-0 flex-1 font-mono"
+            value={customText}
+            onChange={(event) => setCustomText(event.target.value)}
+            placeholder="192.168.1.20"
+            aria-label={t('settings.openchamber.desktopNetwork.field.listenAddressCustomAria')}
+            aria-invalid={customInvalid && customText.trim().length > 0}
+            disabled={isLoading || isSaving}
+            autoFocus
+          />
+        </SettingsStackedField>
+      ) : null}
+
+      {customInvalid && customText.trim().length > 0 ? (
+        <p className="typography-micro text-[var(--status-error)]">
+          {t('settings.openchamber.desktopNetwork.field.listenAddressInvalid')}
+        </p>
+      ) : null}
 
       {lanUrl && !lanBlockedByEnterprise ? (
         <p className="typography-meta text-muted-foreground">
-          {isDirty && !savedValue
+          {hostChanged
             ? t('settings.openchamber.desktopNetwork.hint.openAfterRestart')
             : t('settings.openchamber.desktopNetwork.hint.openNow')}
           <span className="font-mono text-foreground">{lanUrl}</span>

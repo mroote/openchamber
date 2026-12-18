@@ -203,6 +203,12 @@ A direct panel keeps its selected API URL and credentials. It takes the owner's 
 
 On macOS, covering a window can emit `hide` while it is still visible, and hiding an already covered window may emit no event. The detached panel ignores the first case, follows `minimize` and `restore` directly, and receives the app's own window visibility changes from `window-hide.mjs` so it also follows a hidden or reopened owner when AppKit reports no occlusion change.
 
+### Why a chosen listening address gets a second loopback listener and not a window that follows the address
+
+The local server listens on the address the user picks (`desktopBindHost`: loopback, all interfaces, or one interface address such as a VPN's). The app's own window and every `desktop-local` check use `127.0.0.1`, which a server bound to one specific address does not answer. Pointing the window at the chosen address instead would break the app whenever that interface goes down. `local-server-config.mjs` therefore sets `OPENCHAMBER_LOOPBACK_COMPANION` next to `OPENCHAMBER_HOST`, which asks the server for a loopback companion on the same port (`../web/server/lib/server-frame/DOCUMENTATION.md`), and its `isPortFree` checks `127.0.0.1` as well as the chosen address. The embedded server and the background server service both start from that config. `../web/server/lib/security/desktop-bind-host.ts` implements the decision so Settings validation and startup share one definition of a valid address. `0.0.0.0` and `::` already cover loopback and get no companion.
+
+A saved address that is not on any interface at launch (the VPN is down) does not stop the app: it starts on loopback with the blocked reason `address-unavailable`, and Settings says so. Enterprise mode and a missing UI password fall back the same way. `desktopLanAccessEnabled` is read only while no `desktopBindHost` was ever saved, where `true` means `0.0.0.0`.
+
 ### Why the local window gets its token from main and never asks for the password
 
 The UI password guards the server against browsers and other devices on the

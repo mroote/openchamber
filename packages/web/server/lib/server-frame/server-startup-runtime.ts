@@ -1,5 +1,7 @@
 import type { Server } from 'node:http';
+import net from 'node:net';
 import type { AddressInfo } from 'node:net';
+import { isSpecificNetworkBindHost } from '../security/bind-host.js';
 import type { createTunnelRoutesRuntime, NormalizedTunnelRouteRequest, TunnelRoutesDependencies } from '../tunnels/routes.js';
 
 type TunnelStart = ReturnType<typeof createTunnelRoutesRuntime>['startTunnelWithNormalizedRequest'];
@@ -64,6 +66,19 @@ export const createServerStartupRuntime = (dependencies: ServerStartupDependenci
     TUNNEL_MODE_MANAGED_REMOTE,
   } = dependencies;
 
+  const listenLoopbackCompanion = (companionPort: number) => new Promise<void>((resolve, reject) => {
+    const companion = net.createServer((socket) => {
+      server.emit('connection', socket);
+    });
+    companion.once('error', reject);
+    companion.listen(companionPort, '127.0.0.1', () => {
+      companion.off('error', reject);
+      companion.on('error', (error) => console.warn('Loopback listener error:', error.message));
+      server.once('close', () => companion.close());
+      resolve();
+    });
+  });
+
   const startListeningAndMaybeTunnel = async ({
     port,
     bindHost,
@@ -84,6 +99,15 @@ export const createServerStartupRuntime = (dependencies: ServerStartupDependenci
         try {
           const addressInfo = server.address();
           activePort = isSocketAddress(addressInfo) ? addressInfo.port : port;
+
+          if (process.env.OPENCHAMBER_LOOPBACK_COMPANION === 'true' && isSpecificNetworkBindHost(bindHost)) {
+            try {
+              await listenLoopbackCompanion(activePort);
+            } catch (error) {
+              server.close();
+              throw error;
+            }
+          }
 
           const send = process.send;
           if (isIpcSend(send)) {

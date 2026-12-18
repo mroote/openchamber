@@ -696,9 +696,9 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
   {
     id: 'sessions.desktop-lan-access',
     page: 'general',
-    titleKey: 'settings.openchamber.desktopNetwork.field.allowLanAccess',
-    descriptionKey: 'settings.openchamber.desktopNetwork.field.allowLanAccessDescription',
-    keywords: ['desktop', 'lan', 'network', 'phone', 'tablet'],
+    titleKey: 'settings.openchamber.desktopNetwork.field.listenAddress',
+    descriptionKey: 'settings.openchamber.desktopNetwork.field.listenAddressDescription',
+    keywords: ['desktop', 'lan', 'network', 'phone', 'tablet', 'bind', 'host', 'address', 'ip', '0.0.0.0', 'tailscale', 'vpn'],
     isAvailable: (ctx) => ctx.isDesktopLocalOrigin,
   },
   {

@@ -28,6 +28,14 @@ export const isLoopbackBindHost = (host: string) => {
   return net.isIP(normalized) === 6 && normalized === '::1';
 };
 
+const isWildcardBindHost = (host: string) => {
+  const normalized = stripIpv6Brackets(host);
+  return normalized === '0.0.0.0' || normalized === '::';
+};
+
+export const isSpecificNetworkBindHost = (host: string) =>
+  net.isIP(normalizeIpv4MappedAddress(host)) !== 0 && !isLoopbackBindHost(host) && !isWildcardBindHost(host);
+
 export const isNetworkExposedBindHost = (host: string) => !isLoopbackBindHost(host);
 
 export const isUnsafeUnauthenticatedLanAllowed = (env: NodeJS.ProcessEnv | null = process.env) =>

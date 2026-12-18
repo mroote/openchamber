@@ -5,6 +5,7 @@ import { withAgentPolicy } from '../enterprise-mode.js';
 import { isOverviewFeatureAvailable } from '../overview/feature-flag.js';
 import { isPermissionMode, type PermissionMode } from '../permission-auto-accept/modes.js';
 import { asNonEmptyString } from '../shared/guards.js';
+import { isDesktopBindBlockedReason, normalizeDesktopBindHost, type DesktopBindBlockedReason } from '../security/desktop-bind-host.js';
 import { isBoolean, isInteger, isNumber, isRecord, isSafeInteger, isString } from '../shared/object-guards.js';
 import type { JsonValue } from '../shared/json-values.js';
 import type { createSettingsNormalizationRuntime } from './settings-normalization-runtime.js';
@@ -140,7 +141,7 @@ type StringSettingsKey =
   | 'terminalShell' | 'openInAppId' | 'globalBehaviorPrompt' | 'responseStylePreset' | 'responseStyleCustomInstructions'
   | 'sttServerUrl' | 'sttModel' | 'sttOpencodeModel' | 'sttEndpointPath' | 'sttKeyProvider' | 'sttLocalModel' | 'sttLanguage' | 'sttPrompt' | 'sidebarProjectDisplayMode'
   | 'sidebarViewMode' | 'sidebarListSessionGrouping' | 'sidebarGrouping' | 'sidebarProjectSortOrder'
-  | 'selectionApprovalText' | 'nodeProjectsRoot' | 'machinePreviewDomain';
+  | 'selectionApprovalText' | 'nodeProjectsRoot' | 'machinePreviewDomain' | 'desktopBindHost';
 
 type ClearableStringSettingsKey =
   | 'managedRemoteTunnelHostname' | 'managedRemoteTunnelSelectedPresetId' | 'defaultModel' | 'defaultVariant'
@@ -170,7 +171,7 @@ interface AppNameFields {
 
 interface DesktopSettingsFields {
   desktopLanAccessActive?: boolean;
-  desktopLanAccessBlockedReason?: 'missing-password' | 'enterprise-mode' | null;
+  desktopLanAccessBlockedReason?: DesktopBindBlockedReason | null;
 }
 
 export type SanitizedSettings = Partial<Record<BooleanSettingsKey, boolean>>
@@ -481,6 +482,8 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     if (isBoolean(candidate.desktopLanAccessEnabled)) {
       result.desktopLanAccessEnabled = candidate.desktopLanAccessEnabled;
     }
+    const desktopBindHost = isString(candidate.desktopBindHost) ? normalizeDesktopBindHost(candidate.desktopBindHost) : null;
+    if (desktopBindHost) result.desktopBindHost = desktopBindHost;
     if (isBoolean(candidate.desktopKeepAwakeEnabled)) {
       result.desktopKeepAwakeEnabled = candidate.desktopKeepAwakeEnabled;
     }
@@ -1291,11 +1294,8 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     const desktopFields: DesktopSettingsFields = {};
     if (process.env.OPENCHAMBER_RUNTIME === 'desktop') {
       desktopFields.desktopLanAccessActive = process.env.OPENCHAMBER_DESKTOP_LAN_ACCESS_ACTIVE === 'true';
-      desktopFields.desktopLanAccessBlockedReason =
-        process.env.OPENCHAMBER_DESKTOP_LAN_ACCESS_BLOCKED_REASON === 'missing-password'
-          || process.env.OPENCHAMBER_DESKTOP_LAN_ACCESS_BLOCKED_REASON === 'enterprise-mode'
-          ? process.env.OPENCHAMBER_DESKTOP_LAN_ACCESS_BLOCKED_REASON
-          : null;
+      const blockedReason = process.env.OPENCHAMBER_DESKTOP_LAN_ACCESS_BLOCKED_REASON ?? '';
+      desktopFields.desktopLanAccessBlockedReason = isDesktopBindBlockedReason(blockedReason) ? blockedReason : null;
     }
 
     return {

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   isLoopbackBindHost,
   isNetworkExposedBindHost,
+  isSpecificNetworkBindHost,
   readAdvertisedLanUrl,
 } from './bind-host.js';
 
@@ -32,6 +33,17 @@ describe('bind host exposure classification', () => {
     ]) {
       expect(isLoopbackBindHost(host), host).toBe(false);
       expect(isNetworkExposedBindHost(host), host).toBe(true);
+    }
+  });
+});
+
+describe('isSpecificNetworkBindHost', () => {
+  it('is true only for one non-loopback IP address', () => {
+    for (const host of ['192.168.1.10', '100.64.0.5', '[fd00::1]', '::ffff:192.168.1.10']) {
+      expect(isSpecificNetworkBindHost(host), host).toBe(true);
+    }
+    for (const host of ['127.0.0.1', '::1', 'localhost', '0.0.0.0', '::', '[::]', '0', 'openchamber.local', '']) {
+      expect(isSpecificNetworkBindHost(host), host).toBe(false);
     }
   });
 });

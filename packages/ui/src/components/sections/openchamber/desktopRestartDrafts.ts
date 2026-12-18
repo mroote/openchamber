@@ -4,7 +4,7 @@ import type { DesktopSettings } from '@/lib/desktop';
 import { updateDesktopSettings } from '@/lib/persistence';
 
 type DesktopRestartPatch = Partial<Pick<DesktopSettings,
-  'desktopLanAccessEnabled' | 'desktopUiPassword' | 'desktopMacMenuBarEnabled' | 'desktopLinuxNativeFrame'
+  'desktopBindHost' | 'desktopUiPassword' | 'desktopMacMenuBarEnabled' | 'desktopLinuxNativeFrame'
 >>;
 
 type DraftOwner = 'app' | 'network';
